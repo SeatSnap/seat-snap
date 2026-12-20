@@ -1,0 +1,21 @@
+
+name: Validate staging PR source
+
+on:
+  pull_request:
+    branches:
+      - staging
+
+jobs:
+  validate-source:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Only allow dev
+        run: |
+          if [ "$GITHUB_HEAD_REF" != "dev" ]; then
+            echo "Only PRs from dev are allowed into staging"
+            exit 1
+          fi
+
+          echo "Valid PR source branch"
