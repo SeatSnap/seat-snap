@@ -1,10 +1,11 @@
-COMPOSE  := docker compose -f infra/compose/docker-compose.yml
+COMPOSE  := docker compose --env-file .env -f infra/compose/docker-compose.yml
 SERVICES := gateway events inventory booking payments tickets
 
 .PHONY: up down logs ps test seed up-obs load chaos-broker contracts
 
-up:
-	$(COMPOSE) up -d --build --wait
+up: .env
+	$(COMPOSE) up -d --build
+	sh scripts/wait-healthy.sh
 	$(COMPOSE) run --rm seed
 
 down:
@@ -23,8 +24,11 @@ test:
 	done
 	@echo "contract tests: added in W1.4 (CI)"
 
-seed:
+seed: .env
 	$(COMPOSE) run --rm seed
+
+.env:
+	cp .env.example .env
 
 up-obs:
 	docker network inspect observability >/dev/null 2>&1 || docker network create observability
