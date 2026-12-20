@@ -27,6 +27,32 @@
         "summary": "Hello"
       }
     },
+    "/events": {
+      "get": {
+        "description": "Stub so CI smoke can call GET /api/events. Replaced by the real proxy to the events service.",
+        "operationId": "list_events_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "title": "Response List Events Events Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Events"
+      }
+    },
     "/health/live": {
       "get": {
         "operationId": "live_health_live_get",
