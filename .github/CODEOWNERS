@@ -1,0 +1,13 @@
+/services/inventory/  @Mihai
+/services/booking/    @Mihai
+/services/payments/   @Mihai
+/services/gateway/    @Mihai
+/services/events/     @Mihai
+/services/tickets/    @Mihai
+/tests/               @Mihai
+/libs/                @Mihai
+/frontend/            @Mihnea @Theo
+/docs/                @TeoDoraA11
+/.github/             @ClauPan
+/infra/               @ClauPan
+/Makefile             @ClauPan
