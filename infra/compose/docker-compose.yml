@@ -1,0 +1,304 @@
+# Local stack. Run from the repo root with `make up` (uses ../../.env).
+# Only the frontend (8080) and the gateway (8000) are published to the host.
+
+x-service: &service
+  restart: unless-stopped
+  mem_limit: 256m
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+
+x-env: &env
+  APP_ENV: ${APP_ENV:-local}
+  APP_VERSION: ${APP_VERSION:-dev}
+  GIT_SHA: ${GIT_SHA:-local}
+  KAFKA_BOOTSTRAP: redpanda:9092
+  REDIS_URL: redis://valkey:6379/0
+  OPENSEARCH_URL: http://opensearch:9200
+
+services:
+  # ---------- backing services ----------
+  postgres:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      EVENTS_DB_PASSWORD: ${EVENTS_DB_PASSWORD}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+      TICKETS_DB_PASSWORD: ${TICKETS_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/00-init.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.13
+    restart: unless-stopped
+    mem_limit: 1536m
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --overprovisioned
+      - --mode=dev-container
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:9092
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  topics-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.13
+    restart: "no"
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for t in cmd.inventory cmd.payments cmd.tickets evt.inventory evt.payments evt.tickets evt.booking evt.catalog; do
+          for name in $$t $$t.dlq; do
+            rpk topic create $$name -p 3 -r 1 -X brokers=redpanda:9092 || true
+          done
+        done
+        rpk topic list -X brokers=redpanda:9092
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.7.2
+    profiles: ["debug"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      redpanda: { condition: service_healthy }
+
+  valkey:
+    image: valkey/valkey:8.0.1-alpine
+    restart: unless-stopped
+    mem_limit: 300m
+    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      DISABLE_SECURITY_PLUGIN: "true"   # locally only
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    restart: unless-stopped
+    mem_limit: 768m
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  migrate-events:
+    build: { context: ../.., dockerfile: services/events/Dockerfile }
+    image: seatsnap-events:local
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://events:${EVENTS_DB_PASSWORD}@postgres:5432/events
+    # Runs migrations once the service has an alembic config (BE teams add it).
+    command: ["sh", "-c", "if [ -f migrations/alembic.ini ]; then alembic -c migrations/alembic.ini upgrade head; else echo 'no migrations yet'; fi"]
+
+  events:
+    <<: *service
+    build: { context: ../.., dockerfile: services/events/Dockerfile }
+    image: seatsnap-events:local
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://events:${EVENTS_DB_PASSWORD}@postgres:5432/events
+    depends_on:
+      migrate-events: { condition: service_completed_successfully }
+      valkey: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+      topics-init: { condition: service_completed_successfully }
+
+  migrate-inventory:
+    build: { context: ../.., dockerfile: services/inventory/Dockerfile }
+    image: seatsnap-inventory:local
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://inventory:${INVENTORY_DB_PASSWORD}@postgres:5432/inventory
+    # Runs migrations once the service has an alembic config (BE teams add it).
+    command: ["sh", "-c", "if [ -f migrations/alembic.ini ]; then alembic -c migrations/alembic.ini upgrade head; else echo 'no migrations yet'; fi"]
+
+  inventory:
+    <<: *service
+    build: { context: ../.., dockerfile: services/inventory/Dockerfile }
+    image: seatsnap-inventory:local
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://inventory:${INVENTORY_DB_PASSWORD}@postgres:5432/inventory
+    depends_on:
+      migrate-inventory: { condition: service_completed_successfully }
+      valkey: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+      topics-init: { condition: service_completed_successfully }
+
+  migrate-booking:
+    build: { context: ../.., dockerfile: services/booking/Dockerfile }
+    image: seatsnap-booking:local
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://booking:${BOOKING_DB_PASSWORD}@postgres:5432/booking
+    # Runs migrations once the service has an alembic config (BE teams add it).
+    command: ["sh", "-c", "if [ -f migrations/alembic.ini ]; then alembic -c migrations/alembic.ini upgrade head; else echo 'no migrations yet'; fi"]
+
+  booking:
+    <<: *service
+    build: { context: ../.., dockerfile: services/booking/Dockerfile }
+    image: seatsnap-booking:local
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://booking:${BOOKING_DB_PASSWORD}@postgres:5432/booking
+    depends_on:
+      migrate-booking: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+      topics-init: { condition: service_completed_successfully }
+
+  migrate-payments:
+    build: { context: ../.., dockerfile: services/payments/Dockerfile }
+    image: seatsnap-payments:local
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@postgres:5432/payments
+    # Runs migrations once the service has an alembic config (BE teams add it).
+    command: ["sh", "-c", "if [ -f migrations/alembic.ini ]; then alembic -c migrations/alembic.ini upgrade head; else echo 'no migrations yet'; fi"]
+
+  payments:
+    <<: *service
+    build: { context: ../.., dockerfile: services/payments/Dockerfile }
+    image: seatsnap-payments:local
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@postgres:5432/payments
+    depends_on:
+      migrate-payments: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+      topics-init: { condition: service_completed_successfully }
+
+  migrate-tickets:
+    build: { context: ../.., dockerfile: services/tickets/Dockerfile }
+    image: seatsnap-tickets:local
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://tickets:${TICKETS_DB_PASSWORD}@postgres:5432/tickets
+    # Runs migrations once the service has an alembic config (BE teams add it).
+    command: ["sh", "-c", "if [ -f migrations/alembic.ini ]; then alembic -c migrations/alembic.ini upgrade head; else echo 'no migrations yet'; fi"]
+
+  tickets:
+    <<: *service
+    build: { context: ../.., dockerfile: services/tickets/Dockerfile }
+    image: seatsnap-tickets:local
+    environment:
+      <<: *env
+      DATABASE_URL: postgresql+psycopg://tickets:${TICKETS_DB_PASSWORD}@postgres:5432/tickets
+    depends_on:
+      migrate-tickets: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+      topics-init: { condition: service_completed_successfully }
+
+  gateway:
+    <<: *service
+    build: { context: ../.., dockerfile: services/gateway/Dockerfile }
+    image: seatsnap-gateway:local
+    environment:
+      <<: *env
+    ports:
+      - "8000:8000"
+    depends_on:
+      events: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+      booking: { condition: service_healthy }
+      payments: { condition: service_healthy }
+      tickets: { condition: service_healthy }
+
+  frontend:
+    build: { context: ../../frontend }
+    image: seatsnap-frontend:local
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "8080:8080"
+    depends_on:
+      gateway: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------- one-shot seed (run by `make seed`) ----------
+  seed:
+    image: python:3.12.8-slim-bookworm
+    profiles: ["seed"]
+    restart: "no"
+    volumes:
+      - ./seed:/seed:ro
+    command: ["python", "/seed/seed.py"]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redpanda_data:
+  opensearch_data:
