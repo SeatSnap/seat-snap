@@ -154,8 +154,8 @@ jobs:
           for s in gateway events inventory booking payments tickets; do
             (cd services/$s && uv run uvicorn app.main:app --port $port > /tmp/$s.log 2>&1 &)
             for i in $(seq 1 30); do curl -fs http://localhost:$port/health/live >/dev/null && break; sleep 1; done
-            uvx --from "schemathesis>=3.36,<4" schemathesis run contracts/$s.json \
-              --base-url http://localhost:$port --hypothesis-max-examples=25
+            uvx --from "schemathesis>=4,<5" schemathesis run contracts/$s.json \
+              --url http://localhost:$port --max-examples=25
             port=$((port + 1))
           done
 
