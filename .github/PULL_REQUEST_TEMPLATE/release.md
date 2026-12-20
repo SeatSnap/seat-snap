@@ -15,11 +15,11 @@
 ## Release checklist
 - [ ] `VERSION` file bumped to the version above
 - [ ] Tag `vX.Y.Z` does not exist yet
-- [ ] Staging is running the commit being released (`# source-commit:` in `envs/staging/docker-compose.yml` matches)
+- [ ] Staging is running the commit being released (the `deployed-staging` tag points at the last commit on `staging`)
 - [ ] All required checks green (`ci / *`, `branch-policy`)
 - [ ] Staging smoke test passed
 - [ ] DB migrations reviewed (backwards compatible / rollback plan noted)
-- [ ] Rollback plan understood: `git revert` the deploy commit in `seatsnap-deploy` (`docs/runbooks/rollback.md`)
+- [ ] Rollback plan understood: re-point the `prod` tag to the previous `vX.Y.Z` image and redeploy (see seatsnap-deploy README)
 - [ ] Approved by PM and DevOps (2 approvals)
 
 ## After merge

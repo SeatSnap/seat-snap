@@ -14,6 +14,9 @@ RUN useradd -r -u 10001 app
 WORKDIR /srv/services/booking
 COPY --from=build /srv/services/booking /srv/services/booking
 ENV PATH="/srv/services/booking/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+ARG APP_VERSION=dev
+ARG GIT_SHA=local
+ENV APP_VERSION=$APP_VERSION GIT_SHA=$GIT_SHA
 USER 10001
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

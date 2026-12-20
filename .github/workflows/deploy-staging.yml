@@ -1,0 +1,137 @@
+name: deploy-staging
+
+# Runs when a commit lands on staging (only possible through a dev -> staging promote PR).
+# This is the ONLY place images are built and pushed.
+# Each image gets the moving tag "staging" (what the stack runs) and an immutable "sha-<sha7>".
+# Nothing is written to the deploy repo: Portainer is told to redeploy through its webhook.
+
+on:
+  push:
+    branches: [staging]
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # to move the deployed-staging tag
+  packages: write
+
+env:
+  ALL_IMAGES: gateway events inventory booking payments tickets frontend
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      owner: ${{ steps.plan.outputs.owner }}
+      sha7: ${{ steps.plan.outputs.sha7 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            gateway: ['services/gateway/**']
+            events: ['services/events/**']
+            inventory: ['services/inventory/**']
+            booking: ['services/booking/**']
+            payments: ['services/payments/**']
+            tickets: ['services/tickets/**']
+            frontend: ['frontend/**']
+            shared: ['libs/**']
+      - id: plan
+        env:
+          CHANGES: ${{ steps.f.outputs.changes }}
+        run: |
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          build=""
+          for img in $ALL_IMAGES; do
+            changed=false
+            echo "$CHANGES" | jq -e --arg i "$img" '(index("shared") and $i != "frontend") or index($i)' >/dev/null && changed=true
+            # Also build when the moving "staging" tag does not exist in GHCR yet (first deploy).
+            missing=false
+            docker buildx imagetools inspect "ghcr.io/$owner/seatsnap-${img}:staging" >/dev/null 2>&1 || missing=true
+            echo "$img changed=$changed missing=$missing"
+            if [ "$changed" = true ] || [ "$missing" = true ]; then build="$build $img"; fi
+          done
+          images=$(jq -cn '$ARGS.positional' --args $build)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "### Images to build: $images" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image == 'frontend' && './frontend' || '.' }}
+          file: ${{ matrix.image == 'frontend' && 'frontend/Dockerfile' || format('services/{0}/Dockerfile', matrix.image) }}
+          push: true
+          provenance: false
+          build-args: |
+            APP_VERSION=sha-${{ needs.plan.outputs.sha7 }}
+            GIT_SHA=${{ github.sha }}
+          tags: |
+            ghcr.io/${{ needs.plan.outputs.owner }}/seatsnap-${{ matrix.image }}:staging
+            ghcr.io/${{ needs.plan.outputs.owner }}/seatsnap-${{ matrix.image }}:sha-${{ needs.plan.outputs.sha7 }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  deploy:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trigger Portainer redeploy
+        env:
+          HOOK: ${{ secrets.PORTAINER_WEBHOOK_STAGING }}
+        run: |
+          [ -n "$HOOK" ] || { echo "::error::Secret PORTAINER_WEBHOOK_STAGING is not set"; exit 1; }
+          curl -fsS -X POST "$HOOK"
+          echo "redeploy triggered at $(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test staging
+        env:
+          URL: ${{ vars.STAGING_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "STAGING_URL variable not set: skipping."; exit 0; fi
+          for i in $(seq 1 30); do
+            curl -fsS "$URL/api/health" && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Record the deployed commit (release.yml checks this)
+        run: |
+          git tag -f deployed-staging "$GITHUB_SHA"
+          git push -f origin refs/tags/deployed-staging
+      - name: Notify team chat
+        if: always()
+        env:
+          HOOK: ${{ secrets.TEAM_CHAT_WEBHOOK }}
+          RESULT: ${{ job.status }}
+        run: |
+          [ -z "$HOOK" ] && exit 0
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\": \"staging deploy ${RESULT}: ${GITHUB_SHA::7} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})\"}" "$HOOK" || true
