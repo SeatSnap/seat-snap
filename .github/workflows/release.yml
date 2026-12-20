@@ -1,0 +1,100 @@
+name: release
+
+# Runs when a commit lands on master (only possible through a staging -> master release PR).
+# Promote, don't rebuild: the staging images get the vX.Y.Z tag and the moving "prod" tag.
+# Nothing is written to the deploy repo: Portainer is told to redeploy through its webhook.
+
+on:
+  push:
+    branches: [master]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  ALL_IMAGES: gateway events inventory booking payments tickets frontend
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read VERSION and refuse duplicates
+        id: version
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::VERSION '$v' is not X.Y.Z"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            echo "::error::Tag v$v already exists. Bump VERSION in the release PR."; exit 1
+          fi
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+
+      - name: Check this release is what staging is running
+        run: |
+          released=$(git rev-parse HEAD^2) || { echo "::error::HEAD is not a merge commit (merge the release PR with a merge commit)"; exit 1; }
+          deployed=$(git rev-parse -q --verify refs/tags/deployed-staging^{commit} || true)
+          echo "released staging commit: $released"
+          echo "deployed to staging:     ${deployed:-none}"
+          if [ "$released" != "$deployed" ]; then
+            echo "::error::Staging is not running the commit being released. Open a fresh release PR."; exit 1
+          fi
+
+      - uses: imjasonh/setup-crane@v0.4
+      - name: Add the version and prod tags to the staging images (no rebuild)
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+          for img in $ALL_IMAGES; do
+            ref="ghcr.io/$owner/seatsnap-$img"
+            crane tag "$ref:staging" "$TAG"    # immutable version tag
+            crane tag "$ref:staging" prod      # moving tag that prod runs
+            staging=$(crane digest "$ref:staging")
+            [ "$staging" = "$(crane digest "$ref:prod")" ] || { echo "::error::$img prod digest differs from staging"; exit 1; }
+            echo "$img $TAG -> $staging"
+          done
+
+      - name: Create tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        # Week 4: attach the SBOM here (gh release upload "$TAG" sbom.spdx.json).
+
+      - name: Trigger Portainer redeploy
+        env:
+          HOOK: ${{ secrets.PORTAINER_WEBHOOK_PROD }}
+        run: |
+          [ -n "$HOOK" ] || { echo "::error::Secret PORTAINER_WEBHOOK_PROD is not set"; exit 1; }
+          curl -fsS -X POST "$HOOK"
+
+      - name: Smoke test prod
+        env:
+          URL: ${{ vars.PROD_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "PROD_URL variable not set: skipping."; exit 0; fi
+          for i in $(seq 1 30); do
+            curl -fsS "$URL/api/health" && exit 0
+            sleep 10
+          done
+          exit 1
+
+      - name: Notify team chat
+        if: always()
+        env:
+          HOOK: ${{ secrets.TEAM_CHAT_WEBHOOK }}
+          RESULT: ${{ job.status }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          [ -z "$HOOK" ] && exit 0
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\": \"prod release ${TAG} ${RESULT} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})\"}" "$HOOK" || true
