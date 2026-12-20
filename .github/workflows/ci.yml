@@ -1,0 +1,214 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [dev, staging, master]
+  push:
+    branches: [dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ALL_SERVICES: '["gateway","events","inventory","booking","payments","tickets"]'
+
+jobs:
+  # Decides which services/images changed, so a frontend-only PR doesn't rebuild every service.
+  # Jobs below always run (so required checks always report); only their work is filtered.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.out.outputs.services }}
+      images: ${{ steps.out.outputs.images }}
+      frontend: ${{ steps.out.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            gateway: ['services/gateway/**']
+            events: ['services/events/**']
+            inventory: ['services/inventory/**']
+            booking: ['services/booking/**']
+            payments: ['services/payments/**']
+            tickets: ['services/tickets/**']
+            frontend: ['frontend/**']
+            shared: ['libs/**', 'Makefile', 'scripts/**', 'infra/**', '.github/workflows/ci.yml']
+      - id: out
+        env:
+          CHANGES: ${{ steps.f.outputs.changes }}
+        run: |
+          services=$(echo "$CHANGES" | jq -c --argjson all "$ALL_SERVICES" \
+            'if index("shared") then $all else map(select(. != "shared" and . != "frontend")) end')
+          images=$(echo "$CHANGES" | jq -c --argjson all "$ALL_SERVICES" \
+            'if index("shared") then $all + ["frontend"] else map(select(. != "shared")) end')
+          frontend=$(echo "$CHANGES" | jq 'index("frontend") != null or index("shared") != null')
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "services=$services images=$images frontend=$frontend"
+
+  lint:
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: ruff + mypy (changed services)
+        run: |
+          for s in $(echo '${{ needs.changes.outputs.services }}' | jq -r '.[]'); do
+            echo "::group::$s"
+            (cd services/$s && uv sync --frozen && uv run ruff check . && uv run mypy app)
+            echo "::endgroup::"
+          done
+      - name: ruff + mypy (shared lib)
+        run: |
+          uvx ruff check libs/seatsnap-common
+          cd services/gateway && uv sync --frozen && uv run mypy ../../libs/seatsnap-common/src/seatsnap_common
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.frontend == 'true' && hashFiles('frontend/package.json') != ''
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: ESLint + tsc (frontend)
+        if: needs.changes.outputs.frontend == 'true' && hashFiles('frontend/package.json') != ''
+        working-directory: frontend
+        run: |
+          npm ci
+          npx eslint .
+          npx tsc --noEmit
+
+  test-services:
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: pytest with coverage
+        working-directory: services/${{ matrix.service }}
+        run: |
+          uv sync --frozen
+          uv run --with pytest-cov pytest --cov=app --cov-report=term --cov-report=xml
+      - name: Coverage summary
+        if: always()
+        working-directory: services/${{ matrix.service }}
+        run: |
+          {
+            echo "### Coverage: ${{ matrix.service }}"
+            if [ -f coverage.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          rate = float(ET.parse("coverage.xml").getroot().get("line-rate", 0))
+          print(f"Line coverage: **{rate * 100:.1f}%**")
+          PY
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage.xml
+          if-no-files-found: ignore
+
+  # Stable required-check name "ci / test" (a matrix job reports as "test-services (name)").
+  test:
+    needs: [changes, test-services]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [ "${{ needs.changes.result }}" = success ] || { echo "changes job failed"; exit 1; }
+          r="${{ needs.test-services.result }}"
+          [ "$r" = success ] || [ "$r" = skipped ] || { echo "tests: $r"; exit 1; }
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Live OpenAPI must equal the committed contracts
+        run: |
+          for s in gateway events inventory booking payments tickets; do (cd services/$s && uv sync --frozen); done
+          make contracts
+          git diff --exit-code contracts/ || { echo "::error::contracts/ is out of date. Run 'make contracts' and commit."; exit 1; }
+      - name: Schemathesis against each running service
+        run: |
+          port=9001
+          for s in gateway events inventory booking payments tickets; do
+            (cd services/$s && uv run uvicorn app.main:app --port $port > /tmp/$s.log 2>&1 &)
+            for i in $(seq 1 30); do curl -fs http://localhost:$port/health/live >/dev/null && break; sleep 1; done
+            uvx --from "schemathesis>=3.36,<4" schemathesis run contracts/$s.json \
+              --base-url http://localhost:$port --hypothesis-max-examples=25
+            port=$((port + 1))
+          done
+
+  build-images:
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (no push on PRs)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image == 'frontend' && './frontend' || '.' }}
+          file: ${{ matrix.image == 'frontend' && 'frontend/Dockerfile' || format('services/{0}/Dockerfile', matrix.image) }}
+          push: false
+          tags: seatsnap-${{ matrix.image }}:ci
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+  # Stable required-check name "ci / build".
+  build:
+    needs: [changes, build-images]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          [ "${{ needs.changes.result }}" = success ] || { echo "changes job failed"; exit 1; }
+          r="${{ needs.build-images.result }}"
+          [ "$r" = success ] || [ "$r" = skipped ] || { echo "build: $r"; exit 1; }
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: make up
+        run: make up
+      - name: Every /health/ready
+        run: |
+          for s in gateway events inventory booking payments tickets; do
+            docker compose --env-file .env -f infra/compose/docker-compose.yml exec -T $s \
+              python -c "import urllib.request; print('$s', urllib.request.urlopen('http://localhost:8000/health/ready').status)"
+          done
+      - name: GET /api/events through the gateway
+        run: curl -fsS http://localhost:8080/api/events
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f infra/compose/docker-compose.yml logs --tail=80
+      - name: make down
+        if: always()
+        run: make down
