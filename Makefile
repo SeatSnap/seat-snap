@@ -1,0 +1,44 @@
+COMPOSE  := docker compose -f infra/compose/docker-compose.yml
+SERVICES := gateway events inventory booking payments tickets
+
+.PHONY: up down logs ps test seed up-obs load chaos-broker contracts
+
+up:
+	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) run --rm seed
+
+down:
+	$(COMPOSE) down
+
+logs:
+	$(COMPOSE) logs -f
+
+ps:
+	$(COMPOSE) ps
+
+test:
+	@for s in $(SERVICES); do \
+	  echo "== $$s"; \
+	  (cd services/$$s && uv run ruff check . && uv run mypy app && uv run pytest) || exit 1; \
+	done
+	@echo "contract tests: added in W1.4 (CI)"
+
+seed:
+	$(COMPOSE) run --rm seed
+
+up-obs:
+	docker network inspect observability >/dev/null 2>&1 || docker network create observability
+	docker compose -f ../seatsnap-deploy/observability/docker-compose.yml up -d
+
+load:
+	@echo "k6 load test: BE2 fills this in during week 4"
+
+chaos-broker:
+	$(COMPOSE) stop redpanda
+	sleep 120
+	$(COMPOSE) start redpanda
+
+contracts:
+	@for s in $(SERVICES); do \
+	  (cd services/$$s && uv run python ../../scripts/export_contracts.py $$s) || exit 1; \
+	done
