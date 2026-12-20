@@ -1,0 +1,28 @@
+[project]
+name = "seatsnap-tickets"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.32,<1",
+  "seatsnap-common",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+seatsnap-common = { path = "../../libs/seatsnap-common" }
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true

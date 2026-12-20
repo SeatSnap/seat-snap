@@ -1,0 +1,13 @@
+[project]
+name = "seatsnap-common"
+version = "0.1.0"
+description = "Shared helpers for SeatSnap services (health, later logging/OTel/outbox)"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.115,<1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seatsnap_common"]
