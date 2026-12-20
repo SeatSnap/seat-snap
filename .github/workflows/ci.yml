@@ -61,6 +61,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          prune-cache: false
       - name: ruff + mypy (changed services)
         run: |
           for s in $(echo '${{ needs.changes.outputs.services }}' | jq -r '.[]'); do
@@ -99,6 +100,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          prune-cache: false
       - name: pytest with coverage
         working-directory: services/${{ matrix.service }}
         run: |
@@ -143,6 +145,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          prune-cache: false
       - name: Live OpenAPI must equal the committed contracts
         run: |
           for s in gateway events inventory booking payments tickets; do (cd services/$s && uv sync --frozen); done
@@ -158,6 +161,9 @@ jobs:
               --url http://localhost:$port --max-examples=25
             port=$((port + 1))
           done
+      - name: Stop services
+        if: always()
+        run: pkill -f "uvicorn app.main:app" || true
 
   build-images:
     needs: changes
