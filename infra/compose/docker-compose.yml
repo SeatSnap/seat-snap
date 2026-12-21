@@ -95,7 +95,7 @@ services:
     image: valkey/valkey:8.0.1-alpine
     restart: unless-stopped
     mem_limit: 300m
-    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -156,6 +156,8 @@ services:
     image: seatsnap-events:local
     environment:
       <<: *env
+      OPENSEARCH_USER: ""      # security is off locally; same names as the server
+      OPENSEARCH_PASSWORD: ""
       DATABASE_URL: postgresql+psycopg://events:${EVENTS_DB_PASSWORD}@postgres:5432/events
     depends_on:
       migrate-events: { condition: service_completed_successfully }
