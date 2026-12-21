@@ -1,12 +1,12 @@
-/services/inventory/  @Mihai
-/services/booking/    @Mihai
-/services/payments/   @Mihai
-/services/gateway/    @Mihai
-/services/events/     @Mihai
-/services/tickets/    @Mihai
-/tests/               @Mihai
-/libs/                @Mihai
-/frontend/            @Mihnea @Theo
+/services/inventory/  @mihneabrb @ssebi02
+/services/booking/    @mihneabrb @ssebi02
+/services/payments/   @mihneabrb @ssebi02
+/services/gateway/    @mihneabrb @ssebi02
+/services/events/     @mihneabrb @ssebi02
+/services/tickets/    @mihneabrb @ssebi02
+/tests/               @mihneabrb @ssebi02
+/libs/                @mihneabrb @ssebi02
+/frontend/            @MTheodor
 /docs/                @TeoDoraA11
 /.github/             @ClauPan
 /infra/               @ClauPan
