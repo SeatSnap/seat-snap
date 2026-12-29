@@ -49,6 +49,7 @@ Every error has the same shape. Clients decide on `error`, never on `message`:
 | 409 | `seats_unavailable` | `unavailable_seat_ids` |
 | 409 | `not_on_sale` | `on_sale_at` |
 | 409 | `hold_expired` | – |
+| 409 | `seat_conflict` | – |
 | 409 | `invalid_state` | `status` |
 | 422 | `validation_error` | `fields` |
 | 422 | `idempotency_key_reused` | – |
@@ -115,7 +116,7 @@ An expired hold is released by a background job, so a seat can stay `HELD` for u
 
 ### `PUT /admin/events/{event_id}/seats` (W1), called by the seed
 
-Creates the event's `on_sale_at` and seats, using the seat ids from the body (D4). Running it again creates no duplicates and never changes the status of existing seats. Returns `204`.
+Creates the event's `on_sale_at` and seats, using the seat ids from the body (D4). Running it again creates no duplicates and never changes existing seats. Returns `204`, or `409 seat_conflict` (nothing is saved) if a seat id or position already belongs to another seat.
 
 ```json
 {
