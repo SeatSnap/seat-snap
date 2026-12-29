@@ -140,6 +140,19 @@ jobs:
 
   contract:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PGPASSWORD: ci
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -155,6 +168,12 @@ jobs:
         run: |
           port=9001
           for s in gateway events inventory booking payments tickets; do
+            # Each service with migrations gets its own database, like in Compose.
+            if [ -f services/$s/migrations/alembic.ini ]; then
+              createdb -h localhost -U postgres $s
+              export DATABASE_URL=postgresql+psycopg://postgres:ci@localhost:5432/$s
+              (cd services/$s && uv run alembic -c migrations/alembic.ini upgrade head)
+            fi
             (cd services/$s && uv run uvicorn app.main:app --port $port > /tmp/$s.log 2>&1 &)
             for i in $(seq 1 30); do curl -fs http://localhost:$port/health/live >/dev/null && break; sleep 1; done
             uvx --from "schemathesis>=4,<5" schemathesis run contracts/$s.json \
