@@ -1,3 +1,6 @@
+# Same Python version as the Docker images.
+export UV_PYTHON := 3.12
+
 COMPOSE  := docker compose --env-file .env -f infra/compose/docker-compose.yml
 SERVICES := gateway events inventory booking payments tickets
 
