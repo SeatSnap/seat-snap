@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
-from app.db.models import SeatStatus
+from app.db.models import HoldStatus, SeatStatus
 
 # Letters, digits, spaces and dashes, e.g. "A", "Balcony 2".
 Label = Annotated[str, Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9 \-]+$")]
@@ -57,3 +57,32 @@ class EventSeatsOut(BaseModel):
     event_id: UUID
     on_sale_at: datetime
     seats: list[SeatOut]
+
+
+class HoldIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    booking_id: UUID
+    event_id: UUID
+    user_id: UUID
+    seat_ids: list[UUID] = Field(
+        min_length=1, max_length=10, json_schema_extra={"uniqueItems": True}
+    )
+
+    @field_validator("seat_ids")
+    @classmethod
+    def seat_ids_are_unique(cls, seat_ids: list[UUID]) -> list[UUID]:
+        if len(set(seat_ids)) != len(seat_ids):
+            raise ValueError("seat_ids must be unique")
+        return seat_ids
+
+
+class HoldOut(BaseModel):
+    hold_id: UUID
+    expires_at: datetime
+    amount_cents: int
+
+
+class HoldStatusOut(BaseModel):
+    hold_id: UUID
+    status: HoldStatus

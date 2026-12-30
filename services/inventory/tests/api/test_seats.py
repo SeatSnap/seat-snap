@@ -1,10 +1,9 @@
 from typing import Any
 from uuid import uuid4
 
-import psycopg
 from fastapi.testclient import TestClient
 
-ON_SALE_AT = "2027-01-08T18:00:00Z"
+ON_SALE_AT = "2026-01-08T18:00:00Z"
 
 
 def seat(number: int, **changes: Any) -> dict[str, Any]:
@@ -53,17 +52,18 @@ def test_unknown_event_returns_404_in_the_agreed_shape(client: TestClient) -> No
     }
 
 
-def test_repeating_the_seed_keeps_existing_seats(client: TestClient, database_url: str) -> None:
+def test_repeating_the_seed_keeps_existing_seats(client: TestClient) -> None:
     event_id = str(uuid4())
-    sold, added_later = seat(1), seat(2)
-    put_seats(client, event_id, [sold])
-    with psycopg.connect(database_url.replace("+psycopg", "")) as db:
-        db.execute("UPDATE seats SET status = 'SOLD' WHERE id = %s", [sold["seat_id"]])
+    held, added_later = seat(1), seat(2)
+    put_seats(client, event_id, [held])
+    hold = {"booking_id": str(uuid4()), "event_id": event_id, "user_id": str(uuid4())}
+    response = client.post("/holds", json={**hold, "seat_ids": [held["seat_id"]]})
+    assert response.status_code == 201
 
-    assert put_seats(client, event_id, [sold, added_later]) == 204
+    assert put_seats(client, event_id, [held, added_later]) == 204
 
     seats = client.get(f"/events/{event_id}/seats").json()["seats"]
-    assert [s["status"] for s in seats] == ["SOLD", "AVAILABLE"]
+    assert [s["status"] for s in seats] == ["HELD", "AVAILABLE"]
 
 
 def test_conflicting_seat_changes_nothing(client: TestClient) -> None:

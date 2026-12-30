@@ -79,7 +79,7 @@ Seat status: `AVAILABLE`, `HELD`, `SOLD`. Hold status: `ACTIVE`, `CONFIRMED`, `R
 
 ### `POST /holds` (W1), called by booking
 
-Holds all requested seats or none. Header: `Idempotency-Key` (booking sends its `booking_id`).
+Holds all requested seats or none. No `Idempotency-Key` header here: a booking can have only one hold, so `booking_id` is the key. Repeating the request returns the original hold; the same `booking_id` with other seats returns `422 idempotency_key_reused`.
 
 ```json
 {
@@ -101,14 +101,14 @@ Holds all requested seats or none. Header: `Idempotency-Key` (booking sends its 
 ```
 
 Inventory calculates `amount_cents`; a price from the client is never trusted.
-Errors: `404 not_found`, `409 seats_unavailable`, `409 not_on_sale`, `422`.
+Errors: `404 not_found`, `409 seats_unavailable` (also for seats that do not belong to the event), `409 not_on_sale`, `422`.
 
 ### `POST /holds/{hold_id}/confirm` and `/release` (W1)
 
 | Endpoint | Effect | `200` | Errors |
 |---|---|---|---|
 | `/confirm` | `HELD` → `SOLD`, only if the hold has not expired | `{"hold_id": "...", "status": "CONFIRMED"}` | `404`, `409 hold_expired`, `409 invalid_state` |
-| `/release` | `HELD` → `AVAILABLE` | `{"hold_id": "...", "status": "RELEASED"}` | `404`, `409 invalid_state` |
+| `/release` | `HELD` → `AVAILABLE` | `{"hold_id": "...", "status": "RELEASED"}`, or `EXPIRED` if it had already expired | `404`, `409 invalid_state` |
 
 Repeating either call gives the same result. From W2 the saga uses messages instead.
 

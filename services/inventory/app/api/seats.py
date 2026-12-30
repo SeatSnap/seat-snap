@@ -1,24 +1,14 @@
-from collections.abc import AsyncIterator
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter
 
 from app.api.errors import ApiError, ErrorResponse
 from app.api.schemas import EventSeatsIn, EventSeatsOut, SeatOut
 from app.db import seats as seats_db
 from app.db.models import SeatStatus
+from app.db.session import Session
 
 router = APIRouter(tags=["seats"])
-
-
-async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    async with request.app.state.sessions() as session:
-        yield session
-
-
-Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.get(
