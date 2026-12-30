@@ -11,7 +11,7 @@ class BookingIn(BaseModel):
 
     event_id: UUID
     seat_ids: list[UUID] = Field(
-        min_length=1, max_length=10, json_schema_extra={"uniqueItems": True}
+        min_length=1, max_length=5, json_schema_extra={"uniqueItems": True}
     )
 
     @field_validator("seat_ids")
