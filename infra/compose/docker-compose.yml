@@ -208,6 +208,7 @@ services:
     environment:
       <<: *env
       DATABASE_URL: postgresql+psycopg://booking:${BOOKING_DB_PASSWORD}@postgres:5432/booking
+      INVENTORY_URL: http://inventory:8000
     depends_on:
       migrate-booking: { condition: service_completed_successfully }
       redpanda: { condition: service_healthy }

@@ -156,6 +156,7 @@ jobs:
           --health-retries 10
     env:
       PGPASSWORD: ci
+      INVENTORY_URL: http://localhost:9003  # booking calls it, see the ports below
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
