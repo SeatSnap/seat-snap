@@ -31,6 +31,7 @@ These points differ from the role guides, or the guides leave them open.
   - same key + same body → the original response, no second effect
   - same key + different body → `422 idempotency_key_reused`
   - a `503` is not stored, so the client retries with the **same** key
+  - a rejected request (`404`, `409`) created nothing, so repeating it simply tries again
 
 Every error has the same shape. Clients decide on `error`, never on `message`:
 

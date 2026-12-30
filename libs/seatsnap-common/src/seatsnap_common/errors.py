@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
+from seatsnap_common.correlation import correlation_id
+
 
 class ErrorResponse(BaseModel):
     error: str
@@ -31,13 +33,11 @@ class ApiError(Exception):
         self.details = details
 
 
-def _to_response(
-    request: Request, exc: ApiError, headers: Mapping[str, str] | None = None
-) -> JSONResponse:
+def _to_response(exc: ApiError, headers: Mapping[str, str] | None = None) -> JSONResponse:
     body = ErrorResponse(
         error=exc.error,
         message=exc.message,
-        correlation_id=request.headers.get("X-Correlation-Id") or str(uuid4()),
+        correlation_id=correlation_id.get() or str(uuid4()),
         details=exc.details,
     )
     return JSONResponse(body.model_dump(), status_code=exc.status, headers=headers)
@@ -46,7 +46,7 @@ def _to_response(
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def on_api_error(request: Request, exc: ApiError) -> JSONResponse:
-        return _to_response(request, exc)
+        return _to_response(exc)
 
     @app.exception_handler(RequestValidationError)
     async def on_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -57,14 +57,14 @@ def register_error_handlers(app: FastAPI) -> None:
             "The request is not valid.",
             jsonable_encoder({"fields": fields}),
         )
-        return _to_response(request, error)
+        return _to_response(error)
 
     @app.exception_handler(HTTPException)
     async def on_http_error(request: Request, exc: HTTPException) -> JSONResponse:
         """Errors raised by FastAPI itself: unreadable body, unknown path, wrong method."""
         if exc.status_code == 400:
             return _to_response(
-                request, ApiError(422, "validation_error", "The request body is not readable.")
+                ApiError(422, "validation_error", "The request body is not readable.")
             )
         code = HTTPStatus(exc.status_code).name.lower()
-        return _to_response(request, ApiError(exc.status_code, code, str(exc.detail)), exc.headers)
+        return _to_response(ApiError(exc.status_code, code, str(exc.detail)), exc.headers)

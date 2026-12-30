@@ -7,11 +7,11 @@ rolls that transaction back, so a request changes everything or nothing.
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
+from seatsnap_common.errors import ApiError
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.errors import ApiError
 from app.db.models import EventSale, Hold, HoldStatus, Seat, SeatStatus
 
 HOLD_DURATION = timedelta(minutes=5)
