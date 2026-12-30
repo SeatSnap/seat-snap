@@ -36,7 +36,9 @@ seed: .env
 	cp .env.example .env
 
 up-obs:
-	docker network inspect observability >/dev/null 2>&1 || docker network create observability
+	for net in observability-staging observability-prod; do \
+	  docker network inspect $$net >/dev/null 2>&1 || docker network create $$net; \
+	done
 	docker compose -f ../seatsnap-deploy/observability/docker-compose.yml up -d
 
 load:
