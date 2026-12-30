@@ -1215,10 +1215,14 @@ version = "0.1.0"
 source = { directory = "../../libs/seatsnap-common" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "fastapi", specifier = ">=0.115,<1" }]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115,<1" },
+    { name = "httpx", specifier = ">=0.27,<1" },
+]
 
 [[package]]
 name = "seatsnap-inventory"

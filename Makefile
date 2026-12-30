@@ -25,6 +25,8 @@ test:
 	  echo "== $$s"; \
 	  (cd services/$$s && uv run ruff check . && uv run mypy app && uv run pytest) || exit 1; \
 	done
+	@echo "== seatsnap-common"
+	@cd services/gateway && uv run pytest ../../libs/seatsnap-common/tests
 	@echo "contract tests: added in W1.4 (CI)"
 
 seed: .env
