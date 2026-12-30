@@ -1,8 +1,8 @@
 from uuid import UUID
 
 from fastapi import APIRouter
+from seatsnap_common.errors import ErrorResponse
 
-from app.api.errors import ErrorResponse
 from app.api.schemas import HoldIn, HoldOut, HoldStatusOut
 from app.db.models import HoldStatus
 from app.db.session import Session

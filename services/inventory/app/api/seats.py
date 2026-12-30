@@ -1,8 +1,8 @@
 from uuid import UUID
 
 from fastapi import APIRouter
+from seatsnap_common.errors import ApiError, ErrorResponse
 
-from app.api.errors import ApiError, ErrorResponse
 from app.api.schemas import EventSeatsIn, EventSeatsOut, SeatOut
 from app.db import seats as seats_db
 from app.db.models import SeatStatus
