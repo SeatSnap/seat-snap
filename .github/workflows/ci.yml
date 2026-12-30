@@ -74,6 +74,8 @@ jobs:
         run: |
           uvx ruff check libs/seatsnap-common
           cd services/gateway && uv sync --frozen && uv run mypy ../../libs/seatsnap-common/src/seatsnap_common
+      - name: pytest (shared lib)
+        run: cd services/gateway && uv run pytest ../../libs/seatsnap-common/tests
       - uses: actions/setup-node@v4
         if: needs.changes.outputs.frontend == 'true' && hashFiles('frontend/package.json') != ''
         with:
