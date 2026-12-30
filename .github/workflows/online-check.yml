@@ -1,0 +1,56 @@
+name: online-check
+
+# Every 30 minutes: is staging and prod up, and can a booking still be made?
+# GitHub runs schedules only from the default branch, so this file has to be there.
+#
+# Repository variables:
+#   STAGING_URL, PROD_URL               e.g. https://staging.seatsnap.<DOMAIN> (required)
+#   SYNTHETIC_BOOKING_STAGING, _PROD    "true" turns on the synthetic booking
+#   HEALTH_EVENT_ID, HEALTH_SEAT_ID     the seeded "Health Check Event" and its seat Z-99
+# Secret: TEAM_CHAT_WEBHOOK
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: online-check  # two runs would fight over the one health check seat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: staging
+            url_var: STAGING_URL
+            booking_var: SYNTHETIC_BOOKING_STAGING
+          - env: prod
+            url_var: PROD_URL
+            booking_var: SYNTHETIC_BOOKING_PROD
+    steps:
+      - uses: actions/checkout@v4
+      - name: Health and synthetic booking
+        env:
+          BASE_URL: ${{ vars[matrix.url_var] }}
+          SYNTHETIC_BOOKING: ${{ vars[matrix.booking_var] }}
+          HEALTH_EVENT_ID: ${{ vars.HEALTH_EVENT_ID }}
+          HEALTH_SEAT_ID: ${{ vars.HEALTH_SEAT_ID }}
+        run: python3 scripts/online_check.py
+      - name: Notify team chat
+        if: failure()
+        env:
+          HOOK: ${{ secrets.TEAM_CHAT_WEBHOOK }}
+          ENVIRONMENT: ${{ matrix.env }}
+        run: |
+          [ -z "$HOOK" ] && exit 0
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\": \"online check FAILED on ${ENVIRONMENT} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})\"}" "$HOOK" || true
