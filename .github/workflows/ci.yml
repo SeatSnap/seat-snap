@@ -241,3 +241,22 @@ jobs:
       - name: make down
         if: always()
         run: make down
+
+  # Cross-service tests (tests/integration) against the full stack. Required check "ci / integration".
+  # Always runs, like smoke: a change in any service can break a flow across services.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: make up
+        run: make up
+      - name: make test-integration
+        run: make test-integration
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f infra/compose/docker-compose.yml logs --tail=200
+      - name: make down
+        if: always()
+        run: make down
