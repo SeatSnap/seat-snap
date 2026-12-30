@@ -4,7 +4,7 @@ export UV_PYTHON := 3.12
 COMPOSE  := docker compose --env-file .env -f infra/compose/docker-compose.yml
 SERVICES := gateway events inventory booking payments tickets
 
-.PHONY: up down logs ps test seed up-obs load chaos-broker contracts
+.PHONY: up down logs ps test test-integration seed up-obs load chaos-broker contracts
 
 up: .env
 	$(COMPOSE) up -d --build
@@ -28,6 +28,10 @@ test:
 	@echo "== seatsnap-common"
 	@cd services/gateway && uv run pytest ../../libs/seatsnap-common/tests
 	@echo "contract tests: added in W1.4 (CI)"
+
+# Needs a running stack (`make up`). Point BASE_URL at another environment if needed.
+test-integration:
+	uv run --no-project --with-requirements tests/integration/requirements.txt pytest tests/integration -v
 
 seed: .env
 	$(COMPOSE) run --rm seed
