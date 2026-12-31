@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.msw/
+coverage/
+.env*
+!.env.example
