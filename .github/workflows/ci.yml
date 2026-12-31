@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 env:
+  UV_PYTHON: "3.12"  # same version as the Docker images
   ALL_SERVICES: '["gateway","events","inventory","booking","payments","tickets"]'
 
 jobs:
@@ -73,6 +74,8 @@ jobs:
         run: |
           uvx ruff check libs/seatsnap-common
           cd services/gateway && uv sync --frozen && uv run mypy ../../libs/seatsnap-common/src/seatsnap_common
+      - name: pytest (shared lib)
+        run: cd services/gateway && uv run pytest ../../libs/seatsnap-common/tests
       - uses: actions/setup-node@v4
         if: needs.changes.outputs.frontend == 'true' && hashFiles('frontend/package.json') != ''
         with:
@@ -140,6 +143,20 @@ jobs:
 
   contract:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PGPASSWORD: ci
+      INVENTORY_URL: http://localhost:9003  # booking calls it, see the ports below
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -155,6 +172,12 @@ jobs:
         run: |
           port=9001
           for s in gateway events inventory booking payments tickets; do
+            # Each service with migrations gets its own database, like in Compose.
+            if [ -f services/$s/migrations/alembic.ini ]; then
+              createdb -h localhost -U postgres $s
+              export DATABASE_URL=postgresql+psycopg://postgres:ci@localhost:5432/$s
+              (cd services/$s && uv run alembic -c migrations/alembic.ini upgrade head)
+            fi
             (cd services/$s && uv run uvicorn app.main:app --port $port > /tmp/$s.log 2>&1 &)
             for i in $(seq 1 30); do curl -fs http://localhost:$port/health/live >/dev/null && break; sleep 1; done
             uvx --from "schemathesis>=4,<5" schemathesis run contracts/$s.json \
@@ -208,13 +231,32 @@ jobs:
         run: |
           for s in gateway events inventory booking payments tickets; do
             docker compose --env-file .env -f infra/compose/docker-compose.yml exec -T $s \
-              python -c "import urllib.request; print('$s', urllib.request.urlopen('http://localhost:8000/health/ready').status)"
+              python -c "import urllib.request; print('$s', urllib.request.urlopen('http://$s:8000/health/ready').status)"
           done
       - name: GET /api/events through the gateway
         run: curl -fsS http://localhost:8080/api/events
       - name: Logs on failure
         if: failure()
         run: docker compose --env-file .env -f infra/compose/docker-compose.yml logs --tail=80
+      - name: make down
+        if: always()
+        run: make down
+
+  # Cross-service tests (tests/integration) against the full stack. Required check "ci / integration".
+  # Always runs, like smoke: a change in any service can break a flow across services.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: make up
+        run: make up
+      - name: make test-integration
+        run: make test-integration
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f infra/compose/docker-compose.yml logs --tail=200
       - name: make down
         if: always()
         run: make down

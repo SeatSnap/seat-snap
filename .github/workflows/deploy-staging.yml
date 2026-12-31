@@ -17,9 +17,6 @@ permissions:
   contents: write   # to move the deployed-staging tag
   packages: write
 
-env:
-  ALL_IMAGES: gateway events inventory booking payments tickets frontend
-
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -29,38 +26,18 @@ jobs:
       sha7: ${{ steps.plan.outputs.sha7 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # images-to-build.sh compares with older commits
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: dorny/paths-filter@v3
-        id: f
-        with:
-          filters: |
-            gateway: ['services/gateway/**']
-            events: ['services/events/**']
-            inventory: ['services/inventory/**']
-            booking: ['services/booking/**']
-            payments: ['services/payments/**']
-            tickets: ['services/tickets/**']
-            frontend: ['frontend/**']
-            shared: ['libs/**']
+      - uses: imjasonh/setup-crane@v0.4
       - id: plan
-        env:
-          CHANGES: ${{ steps.f.outputs.changes }}
         run: |
           owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
-          build=""
-          for img in $ALL_IMAGES; do
-            changed=false
-            echo "$CHANGES" | jq -e --arg i "$img" '(index("shared") and $i != "frontend") or index($i)' >/dev/null && changed=true
-            # Also build when the moving "staging" tag does not exist in GHCR yet (first deploy).
-            missing=false
-            docker buildx imagetools inspect "ghcr.io/$owner/seatsnap-${img}:staging" >/dev/null 2>&1 || missing=true
-            echo "$img changed=$changed missing=$missing"
-            if [ "$changed" = true ] || [ "$missing" = true ]; then build="$build $img"; fi
-          done
+          build=$(bash scripts/images-to-build.sh "$owner")
           images=$(jq -cn '$ARGS.positional' --args $build)
           echo "images=$images" >> "$GITHUB_OUTPUT"
           echo "owner=$owner" >> "$GITHUB_OUTPUT"
