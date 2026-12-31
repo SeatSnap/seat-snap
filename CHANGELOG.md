@@ -4,7 +4,7 @@ All notable changes are listed here, built from Conventional Commits.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-31
+## [0.0.4] - 2026-12-31
 
 First release with real booking logic: seats can be listed, held, confirmed, released and booked through the service APIs.
 
@@ -76,8 +76,8 @@ Project base and delivery pipeline. The services contain no business logic yet.
 - Delivery: `dev` to `staging` builds the images and deploys staging; `staging` to `master` re-tags the same images and deploys production.
 - Branch rules, code owners, and issue and pull request templates.
 
-[Unreleased]: https://github.com/SeatSnap/seat-snap/compare/v0.1.0...dev
-[0.1.0]: https://github.com/SeatSnap/seat-snap/compare/v0.0.3...v0.1.0
+[Unreleased]: https://github.com/SeatSnap/seat-snap/compare/v0.0.4...dev
+[0.0.4]: https://github.com/SeatSnap/seat-snap/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/SeatSnap/seat-snap/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/SeatSnap/seat-snap/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/SeatSnap/seat-snap/compare/v0.0.0...v0.0.1
