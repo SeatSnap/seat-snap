@@ -231,7 +231,7 @@ jobs:
         run: |
           for s in gateway events inventory booking payments tickets; do
             docker compose --env-file .env -f infra/compose/docker-compose.yml exec -T $s \
-              python -c "import urllib.request; print('$s', urllib.request.urlopen('http://localhost:8000/health/ready').status)"
+              python -c "import urllib.request; print('$s', urllib.request.urlopen('http://$s:8000/health/ready').status)"
           done
       - name: GET /api/events through the gateway
         run: curl -fsS http://localhost:8080/api/events
