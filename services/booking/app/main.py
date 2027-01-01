@@ -1,15 +1,18 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from seatsnap_common.correlation import CorrelationIdMiddleware
 from seatsnap_common.errors import register_error_handlers
 from seatsnap_common.health import health_router
 from seatsnap_common.http import ServiceClient
+from seatsnap_common.messaging.outbox import OutboxRelay
+from seatsnap_common.messaging.producer import KafkaProducer
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import bookings
-from app.messaging import MessagePublisher
+from app.db.models import OutboxRow
 from app.settings import Settings
 
 SERVICE = "booking"
@@ -21,9 +24,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_async_engine(settings.database_url, connect_args={"options": "-c timezone=UTC"})
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
     app.state.inventory = ServiceClient("inventory", settings.inventory_url)
-    app.state.publisher = MessagePublisher(settings.kafka_bootstrap)
+    producer = KafkaProducer(settings.kafka_bootstrap)
+    relay = asyncio.create_task(OutboxRelay(app.state.sessions, OutboxRow, producer).run())
     yield
-    await app.state.publisher.close()
+    relay.cancel()
+    with suppress(asyncio.CancelledError):
+        await relay
+    await producer.close()
     await app.state.inventory.close()
     await engine.dispose()
 

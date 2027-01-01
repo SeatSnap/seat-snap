@@ -4,11 +4,12 @@ from uuid import UUID, uuid4
 
 from seatsnap_common.errors import ApiError
 from seatsnap_common.http import ServiceClient, ServiceError, ServiceUnavailableError
+from seatsnap_common.messaging.outbox import add_message
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Booking, BookingStatus
+from app.db.models import Booking, BookingStatus, OutboxRow
 
 Sessions = async_sessionmaker[AsyncSession]
 
@@ -20,11 +21,8 @@ async def create_booking(
     idempotency_key: UUID,
     event_id: UUID,
     seat_ids: list[UUID],
-) -> tuple[Booking, bool]:
-    """Create a booking and hold its seats in inventory.
-
-    Returns the booking, and whether this call is the one that got the seats: a repeated
-    request returns the same booking with False.
+) -> Booking:
+    """Create a booking and hold its seats in inventory. A repeated request returns the same one.
 
     There is no open transaction while we wait for inventory. So we first save the booking as
     PENDING, then ask for the seats, then save the answer. If inventory did hold the seats but
@@ -33,7 +31,7 @@ async def create_booking(
     """
     booking = await _save_pending(sessions, user_id, idempotency_key, event_id, seat_ids)
     if booking.status != BookingStatus.PENDING:
-        return booking, False
+        return booking
 
     try:
         hold = await inventory.request("POST", "/holds", json=_hold_request(booking))
@@ -99,11 +97,10 @@ async def _save_pending(
         return booking
 
 
-async def _save_hold(
-    sessions: Sessions, booking_id: UUID, hold: dict[str, Any]
-) -> tuple[Booking, bool]:
+async def _save_hold(sessions: Sessions, booking_id: UUID, hold: dict[str, Any]) -> Booking:
+    """Save the answer of inventory and announce the booking, in one transaction."""
     async with sessions.begin() as session:
-        updated = await session.scalar(
+        updated: Booking | None = await session.scalar(
             update(Booking)
             # Two parallel requests with the same key get the same hold. Only one saves it.
             .where(Booking.id == booking_id, Booking.status == BookingStatus.PENDING)
@@ -116,12 +113,27 @@ async def _save_hold(
             .returning(Booking)
         )
         if updated is not None:
-            return updated, True
+            add_message(
+                session,
+                OutboxRow,
+                "evt.booking",
+                "booking.created",
+                key=updated.id,
+                payload={
+                    "booking_id": updated.id,
+                    "event_id": updated.event_id,
+                    "user_id": updated.user_id,
+                    "seat_ids": updated.seat_ids,
+                    "amount_cents": updated.amount_cents,
+                    "hold_expires_at": updated.hold_expires_at,
+                },
+            )
+            return updated
 
         booking = await session.get(Booking, booking_id)
         if booking is None:
             raise _inventory_unavailable()
-        return booking, False
+        return booking
 
 
 async def _delete_pending(sessions: Sessions, booking_id: UUID) -> None:
