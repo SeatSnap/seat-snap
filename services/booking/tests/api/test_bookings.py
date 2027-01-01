@@ -127,7 +127,7 @@ def test_same_key_for_other_seats_is_refused(user: User) -> None:
 
     response = user.book()
 
-    assert response.status_code == 422
+    assert response.status_code == 409
     assert response.json()["error"] == "idempotency_key_reused"
 
 

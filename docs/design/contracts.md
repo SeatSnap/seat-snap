@@ -29,7 +29,7 @@ These points differ from the role guides, or the guides leave them open.
 - **User identity:** `X-User-Id: <uuid>` header until week 4, then the JWT. It is a placeholder and not secure.
 - **`Idempotency-Key: <uuid>`** is required on every `POST` that creates or pays:
   - same key + same body → the original response, no second effect
-  - same key + different body → `422 idempotency_key_reused`
+  - same key + different body → `409 idempotency_key_reused`
   - a `503` is not stored, so the client retries with the **same** key
   - a rejected request (`404`, `409`) created nothing, so repeating it simply tries again
 
@@ -51,9 +51,9 @@ Every error has the same shape. Clients decide on `error`, never on `message`:
 | 409 | `not_on_sale` | `on_sale_at` |
 | 409 | `hold_expired` | – |
 | 409 | `seat_conflict` | – |
+| 409 | `idempotency_key_reused` | – |
 | 409 | `invalid_state` | `status` |
 | 422 | `validation_error` | `fields` |
-| 422 | `idempotency_key_reused` | – |
 | 503 | `inventory_unavailable` | – |
 
 ## 3. Inventory (internal only)
@@ -80,7 +80,7 @@ Seat status: `AVAILABLE`, `HELD`, `SOLD`. Hold status: `ACTIVE`, `CONFIRMED`, `R
 
 ### `POST /holds` (W1), called by booking
 
-Holds all requested seats or none. No `Idempotency-Key` header here: a booking can have only one hold, so `booking_id` is the key. Repeating the request returns the original hold; the same `booking_id` with other seats returns `422 idempotency_key_reused`.
+Holds all requested seats or none. No `Idempotency-Key` header here: a booking can have only one hold, so `booking_id` is the key. Repeating the request returns the original hold; the same `booking_id` with other seats returns `409 idempotency_key_reused`.
 
 ```json
 {

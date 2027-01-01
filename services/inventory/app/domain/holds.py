@@ -163,7 +163,7 @@ async def _existing_hold(
     )
     if not same_request:
         raise ApiError(
-            422, "idempotency_key_reused", "This booking already has a hold for other seats."
+            409, "idempotency_key_reused", "This booking already has a hold for other seats."
         )
     return hold
 
