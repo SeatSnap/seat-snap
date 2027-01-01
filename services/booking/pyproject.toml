@@ -9,8 +9,7 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "alembic>=1.14,<2",
   "pydantic-settings>=2.6,<3",
-  "aiokafka>=0.12,<1",
-  "seatsnap-common",
+  "seatsnap-common[messaging]",
 ]
 
 [tool.uv]

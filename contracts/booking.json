@@ -122,6 +122,13 @@
           "status": {
             "$ref": "#/components/schemas/BookingStatus"
           },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -136,7 +143,8 @@
           "event_id",
           "seat_ids",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "steps"
         ],
         "title": "BookingOut",
         "type": "object"
@@ -155,6 +163,58 @@
         ],
         "title": "BookingStatus",
         "type": "string"
+      },
+      "DeadLetter": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "failed_at": {
+            "format": "date-time",
+            "title": "Failed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "redriven_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redriven At"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "topic",
+          "key",
+          "value",
+          "error",
+          "failed_at",
+          "redriven_at"
+        ],
+        "title": "DeadLetter",
+        "type": "object"
       },
       "ErrorResponse": {
         "properties": {
@@ -190,6 +250,92 @@
         ],
         "title": "ErrorResponse",
         "type": "object"
+      },
+      "PaymentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "card_last4": {
+            "maxLength": 4,
+            "minLength": 4,
+            "pattern": "^[0-9]{4}$",
+            "title": "Card Last4",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_last4"
+        ],
+        "title": "PaymentIn",
+        "type": "object"
+      },
+      "PaymentRequested": {
+        "properties": {
+          "booking_id": {
+            "format": "uuid",
+            "title": "Booking Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "PAYMENT_REQUESTED",
+            "default": "PAYMENT_REQUESTED",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "booking_id"
+        ],
+        "title": "PaymentRequested",
+        "type": "object"
+      },
+      "Step": {
+        "description": "The steps the user sees, in order.",
+        "enum": [
+          "seats_held",
+          "payment",
+          "seats_confirmed",
+          "ticket_issued"
+        ],
+        "title": "Step",
+        "type": "string"
+      },
+      "StepOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus",
+            "default": "pending"
+          },
+          "step": {
+            "$ref": "#/components/schemas/Step"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "StepOut",
+        "type": "object"
+      },
+      "StepStatus": {
+        "enum": [
+          "pending",
+          "done",
+          "failed",
+          "compensated"
+        ],
+        "title": "StepStatus",
+        "type": "string"
       }
     }
   },
@@ -199,6 +345,97 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/dlq": {
+      "get": {
+        "description": "The newest messages that could not be handled.",
+        "operationId": "list_dead_letters_admin_dlq_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeadLetter"
+                  },
+                  "title": "Response List Dead Letters Admin Dlq Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Dead Letters",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/dlq/{id}/redrive": {
+      "post": {
+        "description": "Send the message to its topic again, for example after a bug was fixed.\n\nIt keeps its message_id, so services that already handled it skip it.",
+        "operationId": "redrive_admin_dlq__id__redrive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "exclusiveMaximum": 9223372036854775808,
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeadLetter"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Redrive",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/bookings": {
       "post": {
         "description": "Reserve seats for 5 minutes. Retry with the same Idempotency-Key after a 503.",
@@ -352,6 +589,100 @@
           }
         },
         "summary": "Get Booking",
+        "tags": [
+          "bookings"
+        ]
+      }
+    },
+    "/bookings/{booking_id}/pay": {
+      "post": {
+        "description": "Start the payment. Follow the booking to see the result: only CONFIRMED is a success.",
+        "operationId": "pay_bookings__booking_id__pay_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Booking Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-User-Id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-User-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequested"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Pay",
         "tags": [
           "bookings"
         ]
