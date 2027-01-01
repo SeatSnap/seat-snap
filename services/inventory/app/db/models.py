@@ -2,6 +2,8 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from seatsnap_common.messaging.inbox import DeadLetterMixin, InboxMixin, Tables
+from seatsnap_common.messaging.outbox import OutboxMixin
 from sqlalchemy import (
     ARRAY,
     CheckConstraint,
@@ -31,6 +33,21 @@ class HoldStatus(StrEnum):
 
 class Base(DeclarativeBase):
     pass
+
+
+class OutboxRow(OutboxMixin, Base):
+    """Messages that still have to be sent to Kafka, and the ones already sent."""
+
+
+class InboxRow(InboxMixin, Base):
+    """Messages already handled."""
+
+
+class DeadLetterRow(DeadLetterMixin, Base):
+    """Messages that could not be handled."""
+
+
+MESSAGE_TABLES = Tables(OutboxRow, InboxRow, DeadLetterRow)
 
 
 class EventSale(Base):

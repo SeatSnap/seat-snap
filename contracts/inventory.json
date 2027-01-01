@@ -1,6 +1,58 @@
 {
   "components": {
     "schemas": {
+      "DeadLetter": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "failed_at": {
+            "format": "date-time",
+            "title": "Failed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "redriven_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redriven At"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "topic",
+          "key",
+          "value",
+          "error",
+          "failed_at",
+          "redriven_at"
+        ],
+        "title": "DeadLetter",
+        "type": "object"
+      },
       "ErrorResponse": {
         "properties": {
           "correlation_id": {
@@ -301,6 +353,97 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/dlq": {
+      "get": {
+        "description": "The newest messages that could not be handled.",
+        "operationId": "list_dead_letters_admin_dlq_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeadLetter"
+                  },
+                  "title": "Response List Dead Letters Admin Dlq Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Dead Letters",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/dlq/{id}/redrive": {
+      "post": {
+        "description": "Send the message to its topic again, for example after a bug was fixed.\n\nIt keeps its message_id, so services that already handled it skip it.",
+        "operationId": "redrive_admin_dlq__id__redrive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "exclusiveMaximum": 9223372036854775808,
+              "minimum": 1,
+              "title": "Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeadLetter"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Redrive",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/events/{event_id}/seats": {
       "put": {
         "description": "Set the sale start and add missing seats. Internal: used by the seed, safe to repeat.",

@@ -1,12 +1,17 @@
+import json
 import subprocess
 from collections.abc import Iterator
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from seatsnap_common.messaging.inbox import Inbox
 from testcontainers.community.postgres import PostgresContainer
 
+from app.db.models import MESSAGE_TABLES
+from app.domain.purchase import handlers
 from app.main import app
 
 
@@ -46,3 +51,12 @@ class Outbox:
 @pytest.fixture
 def outbox(database_url: str) -> Outbox:
     return Outbox(database_url)
+
+
+def deliver(client: TestClient, type: str, payload: dict[str, Any], times: int = 1) -> None:
+    """Give the service a message, as if it came from Kafka. times > 1 repeats the same one."""
+    message = {"message_id": str(uuid4()), "type": type, "payload": payload}
+    inbox = Inbox(app.state.sessions, MESSAGE_TABLES, handlers())
+    assert client.portal is not None
+    for _ in range(times):
+        client.portal.call(inbox.receive, "test", "key", json.dumps(message).encode())

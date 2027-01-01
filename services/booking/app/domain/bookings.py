@@ -10,6 +10,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Booking, BookingStatus, OutboxRow
+from app.domain.purchase import step_entries
+from app.domain.saga import Step, StepStatus
 
 Sessions = async_sessionmaker[AsyncSession]
 
@@ -109,6 +111,7 @@ async def _save_hold(sessions: Sessions, booking_id: UUID, hold: dict[str, Any])
                 hold_id=UUID(hold["hold_id"]),
                 hold_expires_at=datetime.fromisoformat(hold["expires_at"]),
                 amount_cents=hold["amount_cents"],
+                steps=step_entries({Step.SEATS_HELD: StepStatus.DONE}),
             )
             .returning(Booking)
         )

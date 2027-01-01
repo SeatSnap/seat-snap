@@ -19,10 +19,11 @@ class FakeInventory:
     def __init__(self) -> None:
         self.answer = httpx.Response(200)
         self.requests: list[httpx.Request] = []
+        self.expires_at = EXPIRES_AT
         self.accept()
 
     def accept(self) -> None:
-        body = {"hold_id": str(uuid4()), "expires_at": EXPIRES_AT, "amount_cents": 2000}
+        body = {"hold_id": str(uuid4()), "expires_at": self.expires_at, "amount_cents": 2000}
         self.answer = httpx.Response(201, json=body)
 
     def reject(self, status: int, error: str, details: dict[str, Any]) -> None:
@@ -32,6 +33,11 @@ class FakeInventory:
     def break_down(self) -> None:
         self.answer = httpx.Response(500)
 
+    def install(self) -> None:
+        """Make the running app talk to this fake."""
+        transport = httpx.MockTransport(self.handle)
+        app.state.inventory = ServiceClient("inventory", "http://inventory", transport=transport)
+
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         return self.answer
@@ -40,8 +46,7 @@ class FakeInventory:
 @pytest.fixture
 def inventory(client: TestClient) -> FakeInventory:
     fake = FakeInventory()
-    transport = httpx.MockTransport(fake.handle)
-    app.state.inventory = ServiceClient("inventory", "http://inventory", transport=transport)
+    fake.install()
     return fake
 
 

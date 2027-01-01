@@ -14,7 +14,8 @@ def build_message(type: str, key: UUID, payload: dict[str, Any]) -> dict[str, An
         "type": type,
         "occurred_at": datetime.now(UTC),
         "aggregate_id": key,
-        "correlation_id": correlation_id.get(),
+        # Background jobs, like the expiry of holds, do not belong to a request.
+        "correlation_id": correlation_id.get() or str(uuid4()),
         "payload": payload,
     }
     encoded: dict[str, Any] = jsonable_encoder(message)

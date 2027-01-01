@@ -164,7 +164,7 @@ Booking saves a `PENDING` row **before** it calls inventory. If the call times o
 
 ### `GET /bookings/{booking_id}` (W1)
 
-`200`, or `404` (also for another user's booking). `steps` is added in W2.
+`200`, or `404` (also for another user's booking).
 
 ```json
 {
@@ -191,7 +191,9 @@ Step status: `pending`, `done`, `failed`, `compensated`.
 
 Headers: `Idempotency-Key`, `X-User-Id`. Body: `{"card_last4": "4242"}`.
 Returns `202 {"booking_id": "...", "status": "PAYMENT_REQUESTED"}`.
-Errors: `404`, `409 hold_expired`, `409 invalid_state`, `422`.
+Errors: `404`, `409 hold_expired`, `409 invalid_state` (already paid with another key), `409 idempotency_key_reused` (same key, other card), `422`.
+
+`202` only means that the payment has started. Follow the booking until it is `CONFIRMED` or `CANCELLED`.
 
 ### `GET /bookings/{booking_id}/stream` (W2)
 
@@ -248,6 +250,7 @@ Envelope, the same for every message:
 
 | State | Input | New state | Commands |
 |---|---|---|---|
+| `PENDING` | `hold.expired` | `CANCELLED` | – |
 | `SEATS_HELD` | `POST /pay` | `PAYMENT_REQUESTED` | `payments.authorize` |
 | `SEATS_HELD` | `hold.expired` | `CANCELLED` | – |
 | `PAYMENT_REQUESTED` | `payment.authorized` | `PAID` | `inventory.confirm` |
@@ -258,8 +261,10 @@ Envelope, the same for every message:
 | `SEATS_CONFIRMED` | `ticket.failed` | `COMPENSATING` | `payments.refund` + `inventory.release` |
 | `COMPENSATING` | every requested `payment.refunded` / `seats.released` has arrived | `CANCELLED` | – |
 
-Any other combination is logged and ignored.
+Any other combination is logged and ignored. The code is `services/booking/app/domain/saga.py`; its test tries every input in every state.
 
+- **`PENDING` + `hold.expired`:** inventory held the seats, but its answer got lost and the user did not try again.
+- **`inventory.confirm`** always gets an answer: `seats.confirm_failed` has the reason `hold_expired`, `invalid_state` or `not_found`.
 - **The hold expires while payment is running:** `hold.expired` is ignored in `PAYMENT_REQUESTED` and `PAID`. Booking waits for the payment result, then `inventory.confirm` fails and the user is refunded. A payment can therefore never be forgotten.
 - **`inventory.release`** changes only seats that still belong to that `hold_id`, whether `HELD` or `SOLD`. It answers `seats.released` even if there was nothing left to release.
 - **Tickets** creates all tickets of a booking or none.

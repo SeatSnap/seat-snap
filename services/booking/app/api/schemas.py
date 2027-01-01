@@ -1,9 +1,11 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import BookingStatus
+from app.domain.saga import Step, StepStatus
 
 
 class BookingIn(BaseModel):
@@ -29,8 +31,27 @@ class BookingCreated(BaseModel):
     amount_cents: int | None
 
 
+class PaymentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Never a full card number (decision D7).
+    card_last4: str = Field(min_length=4, max_length=4, pattern="^[0-9]{4}$")
+
+
+class PaymentRequested(BaseModel):
+    booking_id: UUID
+    status: Literal[BookingStatus.PAYMENT_REQUESTED] = BookingStatus.PAYMENT_REQUESTED
+
+
+class StepOut(BaseModel):
+    step: Step
+    status: StepStatus = StepStatus.PENDING
+    at: datetime | None = None
+
+
 class BookingOut(BookingCreated):
     event_id: UUID
     seat_ids: list[UUID]
     created_at: datetime
     updated_at: datetime
+    steps: list[StepOut]
