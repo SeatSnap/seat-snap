@@ -5,6 +5,10 @@ description = "Shared helpers for SeatSnap services (health, later logging/OTel/
 requires-python = ">=3.12"
 dependencies = ["fastapi>=0.115,<1", "httpx>=0.27,<1"]
 
+[project.optional-dependencies]
+# Only for services that send or receive Kafka messages.
+messaging = ["sqlalchemy[asyncio]>=2.0,<3", "aiokafka>=0.12,<1"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

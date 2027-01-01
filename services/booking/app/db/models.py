@@ -1,8 +1,21 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ARRAY, CheckConstraint, DateTime, UniqueConstraint, Uuid, func
+from seatsnap_common.messaging.inbox import DeadLetterMixin, InboxMixin, Tables
+from seatsnap_common.messaging.outbox import OutboxMixin
+from sqlalchemy import (
+    ARRAY,
+    CheckConstraint,
+    DateTime,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -21,6 +34,21 @@ class BookingStatus(StrEnum):
 
 class Base(DeclarativeBase):
     pass
+
+
+class OutboxRow(OutboxMixin, Base):
+    """Messages that still have to be sent to Kafka, and the ones already sent."""
+
+
+class InboxRow(InboxMixin, Base):
+    """Messages already handled."""
+
+
+class DeadLetterRow(DeadLetterMixin, Base):
+    """Messages that could not be handled."""
+
+
+MESSAGE_TABLES = Tables(OutboxRow, InboxRow, DeadLetterRow)
 
 
 class Booking(Base):
@@ -45,6 +73,13 @@ class Booking(Base):
     hold_id: Mapped[UUID | None]
     hold_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     amount_cents: Mapped[int | None]
+    # Empty until the user pays. The key recognises a repeated request.
+    payment_key: Mapped[UUID | None]
+    card_last4: Mapped[str | None]
+    # What the user sees of the progress: {step: {"status": ..., "at": ...}}, see saga.py.
+    steps: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'"))
+    # While COMPENSATING: the answers that still have to arrive.
+    waiting_for: Mapped[list[str]] = mapped_column(ARRAY(String), server_default=text("'{}'"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

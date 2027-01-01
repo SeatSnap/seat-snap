@@ -19,7 +19,7 @@ These points differ from the role guides, or the guides leave them open.
 | D5 | The gateway exposes only the endpoints marked "public" | Staging and prod are on the internet; `/admin/*` and `/holds` must not be | BE2 |
 | D6 | Gateway timeout for `/bookings` is 3 s, booking → inventory is 2 s | With 2 s on both, the gateway gives up before booking can return its clear 503 | BE2 |
 | D7 | FE sends only the last 4 card digits. `0002` is declined | No card number ever enters the system | FE |
-| D8 | From week 4, the live stream is read with `fetch`, not `EventSource` | `EventSource` cannot send the `Authorization` header | FE |
+| D8 | The live stream of a booking is read with `fetch`, not `EventSource` | `EventSource` cannot send headers: `X-User-Id` now, `Authorization` from week 4 | FE |
 
 ## 2. Conventions
 
@@ -164,7 +164,7 @@ Booking saves a `PENDING` row **before** it calls inventory. If the call times o
 
 ### `GET /bookings/{booking_id}` (W1)
 
-`200`, or `404` (also for another user's booking). `steps` is added in W2.
+`200`, or `404` (also for another user's booking).
 
 ```json
 {
@@ -191,12 +191,18 @@ Step status: `pending`, `done`, `failed`, `compensated`.
 
 Headers: `Idempotency-Key`, `X-User-Id`. Body: `{"card_last4": "4242"}`.
 Returns `202 {"booking_id": "...", "status": "PAYMENT_REQUESTED"}`.
-Errors: `404`, `409 hold_expired`, `409 invalid_state`, `422`.
+Errors: `404`, `409 hold_expired`, `409 invalid_state` (already paid with another key), `409 idempotency_key_reused` (same key, other card), `422`.
+
+`202` only means that the payment has started. Follow the booking until it is `CONFIRMED` or `CANCELLED`.
 
 ### `GET /bookings/{booking_id}/stream` (W2)
 
 Server-sent events. Sends the current state on connect, then again on every change.
-Event name `booking`; data is the same JSON as `GET /bookings/{booking_id}`.
+Event name `booking`; data is the same JSON as `GET /bookings/{booking_id}`, always the complete booking.
+
+Header: `X-User-Id`, so it has to be read with `fetch` (D8). Errors: `404`, `422`, before the stream starts.
+The stream ends after `CONFIRMED` or `CANCELLED`. If it ends earlier, connect again. At least every 10 s there is a line, a comment (`: ...`) if nothing changed.
+The gateway must not use its 3 s timeout (D6) for this path, and must pass on every event immediately.
 
 ## 5. Messages
 
@@ -215,6 +221,7 @@ Envelope, the same for every message:
 
 - `aggregate_id` is always equal to the Kafka key. Trace context goes in the Kafka headers.
 - Delivery is at-least-once: consumers skip a `message_id` they have already processed.
+- A message that fails 5 times goes to `<topic>.dlq` as `{"topic", "error", "value"}`, where `value` is the original message as text, so the messages behind it are not blocked. The service also lists it at `GET /admin/dlq`, and `POST /admin/dlq/{id}/redrive` sends it again (both internal only, D5).
 - Consumers ignore unknown fields and unknown types. Adding a field is safe; renaming or removing one needs a PR approved by the consumers.
 
 | Topic | Type | Key | Payload | Consumer |
@@ -241,10 +248,13 @@ Envelope, the same for every message:
 `seat.*` (one seat, for the read model) and `seats.*` (one booking, for the saga) are different messages.
 `seat.released` reasons: `expired`, `payment_declined`, `ticket_failed`.
 
+**Payments** is a mock provider. A booking is charged at most once: the inbox skips a repeated message, and `booking_id` is unique in the payments table, so a second `payments.authorize` gets the first answer again. `POST /admin/chaos` with `{"delay_ms", "failure_rate"}` makes it slow or unreliable for experiments (internal only, D5).
+
 ## 6. Saga (W2)
 
 | State | Input | New state | Commands |
 |---|---|---|---|
+| `PENDING` | `hold.expired` | `CANCELLED` | – |
 | `SEATS_HELD` | `POST /pay` | `PAYMENT_REQUESTED` | `payments.authorize` |
 | `SEATS_HELD` | `hold.expired` | `CANCELLED` | – |
 | `PAYMENT_REQUESTED` | `payment.authorized` | `PAID` | `inventory.confirm` |
@@ -255,8 +265,10 @@ Envelope, the same for every message:
 | `SEATS_CONFIRMED` | `ticket.failed` | `COMPENSATING` | `payments.refund` + `inventory.release` |
 | `COMPENSATING` | every requested `payment.refunded` / `seats.released` has arrived | `CANCELLED` | – |
 
-Any other combination is logged and ignored.
+Any other combination is logged and ignored. The code is `services/booking/app/domain/saga.py`; its test tries every input in every state.
 
+- **`PENDING` + `hold.expired`:** inventory held the seats, but its answer got lost and the user did not try again.
+- **`inventory.confirm`** always gets an answer: `seats.confirm_failed` has the reason `hold_expired`, `invalid_state` or `not_found`.
 - **The hold expires while payment is running:** `hold.expired` is ignored in `PAYMENT_REQUESTED` and `PAID`. Booking waits for the payment result, then `inventory.confirm` fails and the user is refunded. A payment can therefore never be forgotten.
 - **`inventory.release`** changes only seats that still belong to that `hold_id`, whether `HELD` or `SOLD`. It answers `seats.released` even if there was nothing left to release.
 - **Tickets** creates all tickets of a booking or none.

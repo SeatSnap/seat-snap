@@ -4,6 +4,7 @@ Every function runs inside a transaction opened by its caller. Raising an ApiErr
 rolls that transaction back, so a request changes everything or nothing.
 """
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import EventSale, Hold, HoldStatus, Seat, SeatStatus
+from app.domain import messages
 
 HOLD_DURATION = timedelta(minutes=5)
 
@@ -42,7 +44,8 @@ async def create_hold(
     if hold is None:
         return await _existing_hold(session, booking_id, event_id, user_id, seat_ids)
 
-    prices = await _take_available_seats(session, hold.id, event_id, seat_ids)
+    taken = await _take_available_seats(session, hold.id, event_id, seat_ids)
+    prices = {seat.id: seat.price_cents for seat in taken}
     unavailable = [str(seat_id) for seat_id in seat_ids if seat_id not in prices]
     if unavailable:
         raise ApiError(
@@ -52,13 +55,14 @@ async def create_hold(
             {"unavailable_seat_ids": unavailable},
         )
     hold.amount_cents = sum(prices.values())
+    messages.seats_changed(session, "seat.held", taken)
     return hold
 
 
 async def _take_available_seats(
     session: AsyncSession, hold_id: UUID, event_id: UUID, seat_ids: list[UUID]
-) -> dict[UUID, int]:
-    """Mark the requested seats as HELD and return {seat id: price} for those we got.
+) -> Sequence[Seat]:
+    """Mark the requested seats as HELD and return those we got.
 
     This is what prevents double selling. Checking and changing the status is ONE statement:
     if two requests want the same seat, PostgreSQL makes the second one wait for the first,
@@ -75,14 +79,15 @@ async def _take_available_seats(
         .order_by(Seat.id)
         .with_for_update()
     )
-    result = await session.execute(
-        update(Seat)
-        .where(Seat.id.in_(available))
-        .values(status=SeatStatus.HELD, hold_id=hold_id, version=Seat.version + 1)
-        .returning(Seat.id, Seat.price_cents)
-        .execution_options(synchronize_session=False)
-    )
-    return {row.id: row.price_cents for row in result}
+    return (
+        await session.scalars(
+            update(Seat)
+            .where(Seat.id.in_(available))
+            .values(status=SeatStatus.HELD, hold_id=hold_id, version=Seat.version + 1)
+            .returning(Seat)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
 
 
 async def confirm_hold(session: AsyncSession, hold_id: UUID) -> Hold:
@@ -95,23 +100,30 @@ async def confirm_hold(session: AsyncSession, hold_id: UUID) -> Hold:
     if hold.status == HoldStatus.EXPIRED or hold.expires_at <= await _database_time(session):
         raise ApiError(409, "hold_expired", "This hold has expired.")
 
-    await session.execute(
+    sold = await session.scalars(
         update(Seat)
         .where(Seat.hold_id == hold.id)
         .values(status=SeatStatus.SOLD, version=Seat.version + 1)
+        .returning(Seat)
         .execution_options(synchronize_session=False)
     )
+    messages.seats_changed(session, "seat.sold", sold.all())
     hold.status = HoldStatus.CONFIRMED
     return hold
 
 
-async def release_hold(session: AsyncSession, hold_id: UUID) -> Hold:
-    """HELD -> AVAILABLE. Repeating it, or releasing an expired hold, changes nothing."""
+async def release_hold(session: AsyncSession, hold_id: UUID, *, also_sold: bool = False) -> Hold:
+    """HELD -> AVAILABLE. Repeating it, or releasing an expired hold, changes nothing.
+
+    also_sold: take back seats that are already SOLD, because their ticket could not be issued.
+    """
     hold = await _lock_hold(session, hold_id)
-    if hold.status == HoldStatus.CONFIRMED:
+    if hold.status == HoldStatus.CONFIRMED and not also_sold:
         raise _invalid_state(hold)
-    if hold.status == HoldStatus.ACTIVE:
-        await _make_seats_available(session, [hold.id])
+    if hold.status in (HoldStatus.ACTIVE, HoldStatus.CONFIRMED):
+        was_sold = hold.status == HoldStatus.CONFIRMED
+        reason = "ticket_failed" if was_sold else "payment_declined"
+        await _make_seats_available(session, [hold.id], reason)
         hold.status = HoldStatus.RELEASED
     return hold
 
@@ -127,9 +139,10 @@ async def expire_holds(session: AsyncSession) -> int:
     )
     holds = (await session.scalars(query)).all()
     if holds:
-        await _make_seats_available(session, [hold.id for hold in holds])
+        await _make_seats_available(session, [hold.id for hold in holds], "expired")
         for hold in holds:
             hold.status = HoldStatus.EXPIRED
+            messages.hold_changed(session, "hold.expired", hold.booking_id, hold.id)
     return len(holds)
 
 
@@ -176,13 +189,15 @@ async def _lock_hold(session: AsyncSession, hold_id: UUID) -> Hold:
     return hold
 
 
-async def _make_seats_available(session: AsyncSession, hold_ids: list[UUID]) -> None:
-    await session.execute(
+async def _make_seats_available(session: AsyncSession, hold_ids: list[UUID], reason: str) -> None:
+    released = await session.scalars(
         update(Seat)
         .where(Seat.hold_id.in_(hold_ids))
         .values(status=SeatStatus.AVAILABLE, hold_id=None, version=Seat.version + 1)
+        .returning(Seat)
         .execution_options(synchronize_session=False)
     )
+    messages.seats_changed(session, "seat.released", released.all(), reason=reason)
 
 
 def _invalid_state(hold: Hold) -> ApiError:

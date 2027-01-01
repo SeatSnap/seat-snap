@@ -9,7 +9,7 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "alembic>=1.14,<2",
   "pydantic-settings>=2.6,<3",
-  "seatsnap-common",
+  "seatsnap-common[messaging]",
 ]
 
 [tool.uv]
@@ -33,5 +33,5 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = "testcontainers.*"
+module = ["aiokafka.*", "testcontainers.*"]
 ignore_missing_imports = true
