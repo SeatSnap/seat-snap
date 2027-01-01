@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import uuid4
@@ -9,6 +8,7 @@ from fastapi.testclient import TestClient
 from seatsnap_common.http import ServiceClient
 
 from app.main import app
+from tests.conftest import Outbox
 
 EXPIRES_AT = "2027-01-08T18:05:00Z"
 
@@ -19,10 +19,11 @@ class FakeInventory:
     def __init__(self) -> None:
         self.answer = httpx.Response(200)
         self.requests: list[httpx.Request] = []
+        self.expires_at = EXPIRES_AT
         self.accept()
 
     def accept(self) -> None:
-        body = {"hold_id": str(uuid4()), "expires_at": EXPIRES_AT, "amount_cents": 2000}
+        body = {"hold_id": str(uuid4()), "expires_at": self.expires_at, "amount_cents": 2000}
         self.answer = httpx.Response(201, json=body)
 
     def reject(self, status: int, error: str, details: dict[str, Any]) -> None:
@@ -32,34 +33,20 @@ class FakeInventory:
     def break_down(self) -> None:
         self.answer = httpx.Response(500)
 
+    def install(self) -> None:
+        """Make the running app talk to this fake."""
+        transport = httpx.MockTransport(self.handle)
+        app.state.inventory = ServiceClient("inventory", "http://inventory", transport=transport)
+
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         return self.answer
 
 
-class FakePublisher:
-    def __init__(self) -> None:
-        self.published: list[tuple[Any, ...]] = []
-
-    async def publish(self, *message: Any) -> None:
-        self.published.append(message)
-
-    async def close(self) -> None:
-        pass
-
-
 @pytest.fixture
 def inventory(client: TestClient) -> FakeInventory:
     fake = FakeInventory()
-    transport = httpx.MockTransport(fake.handle)
-    app.state.inventory = ServiceClient("inventory", "http://inventory", transport=transport)
-    return fake
-
-
-@pytest.fixture
-def publisher(client: TestClient) -> Iterator[FakePublisher]:
-    fake = FakePublisher()
-    app.state.publisher = fake
+    fake.install()
     return fake
 
 
@@ -79,7 +66,7 @@ class User:
 
 
 @pytest.fixture
-def user(client: TestClient, inventory: FakeInventory, publisher: FakePublisher) -> User:
+def user(client: TestClient, inventory: FakeInventory) -> User:
     return User(client)
 
 
@@ -101,24 +88,32 @@ def test_booking_holds_the_seats_and_can_be_looked_up(user: User) -> None:
     assert found.json().items() >= {**expected, **user.body}.items()
 
 
-def test_a_new_booking_is_announced_once(user: User, publisher: FakePublisher) -> None:
+def test_a_new_booking_is_announced_once(user: User, outbox: Outbox) -> None:
+    user.headers["X-Correlation-Id"] = "abc"
     booking_id = user.book().json()["booking_id"]
     user.book()
 
-    [(topic, type, aggregate_id, payload)] = publisher.published
-    assert (topic, type, str(aggregate_id)) == ("evt.booking", "booking.created", booking_id)
-    assert payload["amount_cents"] == 2000
+    [(topic, message)] = outbox.messages(key=booking_id)
+    assert topic == "evt.booking"
+    assert message["type"] == "booking.created"
+    assert message["aggregate_id"] == booking_id
+    assert message["correlation_id"] == "abc"
+    assert message["payload"] == {
+        "booking_id": booking_id,
+        "user_id": user.headers["X-User-Id"],
+        "amount_cents": 2000,
+        "hold_expires_at": "2027-01-08T18:05:00+00:00",
+        **user.body,
+    }
 
 
-def test_parallel_repeats_create_one_booking(
-    user: User, inventory: FakeInventory, publisher: FakePublisher
-) -> None:
+def test_parallel_repeats_create_one_booking(user: User, outbox: Outbox) -> None:
     with ThreadPoolExecutor(max_workers=10) as pool:
         responses = list(pool.map(lambda _: user.book(), range(10)))
 
     assert {response.status_code for response in responses} == {201}
-    assert len({response.json()["booking_id"] for response in responses}) == 1
-    assert len(publisher.published) == 1
+    [booking_id] = {response.json()["booking_id"] for response in responses}
+    assert len(outbox.messages(key=booking_id)) == 1
 
 
 def test_same_key_for_other_seats_is_refused(user: User) -> None:
@@ -132,8 +127,9 @@ def test_same_key_for_other_seats_is_refused(user: User) -> None:
 
 
 def test_taken_seats_are_reported_and_nothing_is_booked(
-    user: User, inventory: FakeInventory, publisher: FakePublisher
+    user: User, inventory: FakeInventory, outbox: Outbox
 ) -> None:
+    before = len(outbox.messages())
     details = {"unavailable_seat_ids": user.body["seat_ids"][:1]}
     inventory.reject(409, "seats_unavailable", details)
 
@@ -142,7 +138,7 @@ def test_taken_seats_are_reported_and_nothing_is_booked(
     assert response.status_code == 409
     assert response.json()["error"] == "seats_unavailable"
     assert response.json()["details"] == details
-    assert publisher.published == []
+    assert len(outbox.messages()) == before
 
 
 def test_inventory_down_gives_a_clear_error_and_a_retry_continues(

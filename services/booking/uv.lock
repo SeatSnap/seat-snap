@@ -1250,12 +1250,11 @@ name = "seatsnap-booking"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "aiokafka" },
     { name = "alembic" },
     { name = "fastapi" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
-    { name = "seatsnap-common" },
+    { name = "seatsnap-common", extra = ["messaging"] },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1271,12 +1270,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiokafka", specifier = ">=0.12,<1" },
     { name = "alembic", specifier = ">=1.14,<2" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.6,<3" },
-    { name = "seatsnap-common", directory = "../../libs/seatsnap-common" },
+    { name = "seatsnap-common", extras = ["messaging"], directory = "../../libs/seatsnap-common" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32,<1" },
 ]
@@ -1299,11 +1297,20 @@ dependencies = [
     { name = "httpx" },
 ]
 
+[package.optional-dependencies]
+messaging = [
+    { name = "aiokafka" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "aiokafka", marker = "extra == 'messaging'", specifier = ">=0.12,<1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'messaging'", specifier = ">=2.0,<3" },
 ]
+provides-extras = ["messaging"]
 
 [[package]]
 name = "sqlalchemy"
