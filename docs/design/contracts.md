@@ -19,7 +19,7 @@ These points differ from the role guides, or the guides leave them open.
 | D5 | The gateway exposes only the endpoints marked "public" | Staging and prod are on the internet; `/admin/*` and `/holds` must not be | BE2 |
 | D6 | Gateway timeout for `/bookings` is 3 s, booking → inventory is 2 s | With 2 s on both, the gateway gives up before booking can return its clear 503 | BE2 |
 | D7 | FE sends only the last 4 card digits. `0002` is declined | No card number ever enters the system | FE |
-| D8 | From week 4, the live stream is read with `fetch`, not `EventSource` | `EventSource` cannot send the `Authorization` header | FE |
+| D8 | The live stream of a booking is read with `fetch`, not `EventSource` | `EventSource` cannot send headers: `X-User-Id` now, `Authorization` from week 4 | FE |
 
 ## 2. Conventions
 
@@ -198,7 +198,11 @@ Errors: `404`, `409 hold_expired`, `409 invalid_state` (already paid with anothe
 ### `GET /bookings/{booking_id}/stream` (W2)
 
 Server-sent events. Sends the current state on connect, then again on every change.
-Event name `booking`; data is the same JSON as `GET /bookings/{booking_id}`.
+Event name `booking`; data is the same JSON as `GET /bookings/{booking_id}`, always the complete booking.
+
+Header: `X-User-Id`, so it has to be read with `fetch` (D8). Errors: `404`, `422`, before the stream starts.
+The stream ends after `CONFIRMED` or `CANCELLED`. If it ends earlier, connect again. At least every 10 s there is a line, a comment (`: ...`) if nothing changed.
+The gateway must not use its 3 s timeout (D6) for this path, and must pass on every event immediately.
 
 ## 5. Messages
 

@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.db.models import BookingStatus
+from app.db.models import Booking, BookingStatus
 from app.domain.saga import Step, StepStatus
 
 
@@ -55,3 +55,17 @@ class BookingOut(BookingCreated):
     created_at: datetime
     updated_at: datetime
     steps: list[StepOut]
+
+    @classmethod
+    def from_booking(cls, booking: Booking) -> Self:
+        return cls(
+            booking_id=booking.id,
+            event_id=booking.event_id,
+            seat_ids=booking.seat_ids,
+            amount_cents=booking.amount_cents,
+            status=BookingStatus(booking.status),
+            hold_expires_at=booking.hold_expires_at,
+            created_at=booking.created_at,
+            updated_at=booking.updated_at,
+            steps=[StepOut(step=step, **booking.steps.get(step, {})) for step in Step],
+        )

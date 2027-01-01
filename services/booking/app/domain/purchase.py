@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Booking, BookingStatus, OutboxRow
+from app.domain.changes import announce
 from app.domain.saga import PAY, Step, StepStatus, decide
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ async def pay(
     if never_paid and (is_expired or booking.status == BookingStatus.CANCELLED):
         raise ApiError(409, "hold_expired", "Your seats were held for 5 minutes, this time is up.")
 
-    if not _advance(session, booking, PAY, card_last4=card_last4):
+    if not await _advance(session, booking, PAY, card_last4=card_last4):
         raise ApiError(
             409,
             "invalid_state",
@@ -74,7 +75,7 @@ def _handler(type: str) -> Handler:
         booking = await _lock(session, UUID(payload["booking_id"]))
         if booking is None:
             logger.warning("%s for the unknown booking %s", type, payload["booking_id"])
-        elif not _advance(session, booking, type):
+        elif not await _advance(session, booking, type):
             logger.info("%s ignored, booking %s is %s", type, booking.id, booking.status)
 
     return handle
@@ -88,7 +89,7 @@ async def _lock(session: AsyncSession, booking_id: UUID) -> Booking | None:
     return booking
 
 
-def _advance(session: AsyncSession, booking: Booking, input: str, **details: str) -> bool:
+async def _advance(session: AsyncSession, booking: Booking, input: str, **details: str) -> bool:
     """Move the booking to its next state. Returns False if this input changes nothing."""
     finished = {step for step, entry in booking.steps.items() if entry["status"] == StepStatus.DONE}
     decision = decide(
@@ -107,6 +108,7 @@ def _advance(session: AsyncSession, booking: Booking, input: str, **details: str
         service = command.split(".")[0]
         payload = {"booking_id": booking.id, **_details(booking, command), **details}
         add_message(session, OutboxRow, f"cmd.{service}", command, key=booking.id, payload=payload)
+    await announce(session, booking.id)
     return True
 
 

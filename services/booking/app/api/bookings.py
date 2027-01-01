@@ -2,19 +2,19 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request
+from fastapi.responses import StreamingResponse
 from seatsnap_common.errors import ErrorResponse
 
+from app.api.live import MEDIA_TYPE, STREAM_HEADERS, booking_stream
 from app.api.schemas import (
     BookingCreated,
     BookingIn,
     BookingOut,
     PaymentIn,
     PaymentRequested,
-    StepOut,
 )
 from app.db.models import BookingStatus
 from app.domain import bookings, purchase
-from app.domain.saga import Step
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -52,17 +52,30 @@ async def get_booking(booking_id: UUID, user_id: UserId, request: Request) -> Bo
     """One of the user's own bookings."""
     async with request.app.state.sessions() as session:
         booking = await bookings.get_booking(session, booking_id, user_id)
-    return BookingOut(
-        booking_id=booking.id,
-        event_id=booking.event_id,
-        seat_ids=booking.seat_ids,
-        amount_cents=booking.amount_cents,
-        status=BookingStatus(booking.status),
-        hold_expires_at=booking.hold_expires_at,
-        created_at=booking.created_at,
-        updated_at=booking.updated_at,
-        steps=[StepOut(step=step, **booking.steps.get(step, {})) for step in Step],
-    )
+    return BookingOut.from_booking(booking)
+
+
+@router.get(
+    "/{booking_id}/stream",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {MEDIA_TYPE: {"schema": {"type": "string"}}}},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+async def stream_booking(booking_id: UUID, user_id: UserId, request: Request) -> StreamingResponse:
+    """The booking now, and again after every change, as server-sent events named "booking".
+
+    The data is the same as in GET /bookings/{booking_id}. The stream ends after CONFIRMED or
+    CANCELLED. After any other end, connect again.
+    """
+    state = request.app.state
+    # Before the stream starts, so that a wrong id still gets a normal 404.
+    async with state.sessions() as session:
+        await bookings.get_booking(session, booking_id, user_id)
+    events = booking_stream(state.sessions, state.changes, booking_id, user_id)
+    return StreamingResponse(events, headers=STREAM_HEADERS, media_type=MEDIA_TYPE)
 
 
 @router.post(

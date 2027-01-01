@@ -181,7 +181,8 @@ jobs:
             (cd services/$s && uv run uvicorn app.main:app --port $port > /tmp/$s.log 2>&1 &)
             for i in $(seq 1 30); do curl -fs http://localhost:$port/health/live >/dev/null && break; sleep 1; done
             uvx --from "schemathesis>=4,<5" schemathesis run contracts/$s.json \
-              --url http://localhost:$port --max-examples=25
+              --url http://localhost:$port --max-examples=25 \
+              --exclude-path-regex '/stream$'  # live streams do not end, a test would time out
             port=$((port + 1))
           done
       - name: Stop services
