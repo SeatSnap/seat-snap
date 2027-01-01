@@ -215,6 +215,7 @@ Envelope, the same for every message:
 
 - `aggregate_id` is always equal to the Kafka key. Trace context goes in the Kafka headers.
 - Delivery is at-least-once: consumers skip a `message_id` they have already processed.
+- A message that fails 5 times goes to `<topic>.dlq` as `{"topic", "error", "value"}`, where `value` is the original message as text, so the messages behind it are not blocked. The service also lists it at `GET /admin/dlq`, and `POST /admin/dlq/{id}/redrive` sends it again (both internal only, D5).
 - Consumers ignore unknown fields and unknown types. Adding a field is safe; renaming or removing one needs a PR approved by the consumers.
 
 | Topic | Type | Key | Payload | Consumer |
@@ -240,6 +241,8 @@ Envelope, the same for every message:
 
 `seat.*` (one seat, for the read model) and `seats.*` (one booking, for the saga) are different messages.
 `seat.released` reasons: `expired`, `payment_declined`, `ticket_failed`.
+
+**Payments** is a mock provider. A booking is charged at most once: the inbox skips a repeated message, and `booking_id` is unique in the payments table, so a second `payments.authorize` gets the first answer again. `POST /admin/chaos` with `{"delay_ms", "failure_rate"}` makes it slow or unreliable for experiments (internal only, D5).
 
 ## 6. Saga (W2)
 

@@ -64,10 +64,21 @@ def add_message(
     payload: dict[str, Any],
 ) -> None:
     """Save a message together with the other changes of this session's transaction."""
+    add_row(session, row_type, topic, str(key), build_message(type, key, payload))
+
+
+def add_row(
+    session: AsyncSession,
+    row_type: type[OutboxMixin],
+    topic: str,
+    key: str,
+    message: dict[str, Any],
+) -> None:
+    """Like add_message, for a message that is already complete."""
     row = row_type()
     row.topic = topic
-    row.key = str(key)
-    row.message = build_message(type, key, payload)
+    row.key = key
+    row.message = message
     session.add(row)
 
 
