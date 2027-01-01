@@ -2,6 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from seatsnap_common.messaging.outbox import OutboxMixin
 from sqlalchemy import ARRAY, CheckConstraint, DateTime, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -21,6 +22,10 @@ class BookingStatus(StrEnum):
 
 class Base(DeclarativeBase):
     pass
+
+
+class OutboxRow(OutboxMixin, Base):
+    """Messages that still have to be sent to Kafka, and the ones already sent."""
 
 
 class Booking(Base):
