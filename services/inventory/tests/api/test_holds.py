@@ -149,7 +149,7 @@ def test_repeating_a_request_returns_the_same_hold(event: Event) -> None:
     assert len({response.json()["hold_id"] for response in responses}) == 1
 
     other_seats = event.hold(event.seat_ids[1:2], **same)
-    assert other_seats.status_code == 422
+    assert other_seats.status_code == 409
     assert other_seats.json()["error"] == "idempotency_key_reused"
 
 

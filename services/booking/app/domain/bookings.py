@@ -92,7 +92,7 @@ async def _save_pending(
             raise _inventory_unavailable()
         if booking.event_id != event_id or set(booking.seat_ids) != set(seat_ids):
             raise ApiError(
-                422,
+                409,
                 "idempotency_key_reused",
                 "This Idempotency-Key was already used for another booking.",
             )
